@@ -58,9 +58,13 @@ jq -e '.legacy.base | length == 15' tests/payload/manifest.json >/dev/null
 genisoimage -quiet -J -joliet-long -iso-level 3 -r -o tests.iso tests
 qemu-img create -f qcow2 disk.qcow2 36G
 sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+# Give 32-bit Windows a stable CPU with PAE, NX and SSE2 across runner
+# generations. The host model failed on first disk boot (0xc0000001).
+cpu=host
+if [[ "$CLIENT_ARCH" == x86 ]]; then cpu=Nehalem-v1; fi
 # One blank disk, two read-only DVDs, no NIC or host shares. COM1 is the
 # only output. The VM never receives the checkout, runner environment or token.
-qemu-system-x86_64 -machine pc,accel=kvm -cpu host -smp 2 -m 3000 -display none -nic none \
+qemu-system-x86_64 -machine pc,accel=kvm -cpu "$cpu" -smp 2 -m 3000 -display none -nic none \
   -monitor unix:monitor.sock,server=on,wait=off -serial file:serial.log -boot once=d -rtc base=localtime \
   -drive file=disk.qcow2,format=qcow2,if=ide,index=0 \
   -drive file=windows.iso,media=cdrom,format=raw,if=ide,index=2,readonly=on \

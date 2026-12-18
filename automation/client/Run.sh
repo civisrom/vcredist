@@ -38,8 +38,16 @@ cleanup() {
   docker rm --force runtime-windows >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
+# The original 19045.2006 ISO predates the Windows 10 CET fixes. On runners
+# exposing shadow stacks, CoreCLR aborts before pwsh can start (0x80131506).
+# Model a pre-CET CPU only for this clean Windows 10 guest.
+cpu=()
+if [[ "$CLIENT_OS" == windows-10 ]]; then
+  cpu=(--env 'CPU_FLAGS=cet-ss=off,cet-ibt=off')
+fi
 echo "Starting the disposable $CLIENT_OS VM..."
 docker run --detach --name runtime-windows --device=/dev/kvm --device=/dev/net/tun --cap-add NET_ADMIN \
+  "${cpu[@]}" \
   --env RAM_SIZE=8G --env CPU_CORES=4 --env DISK_SIZE=64G \
   --env DISK_FMT=qcow2 --env ALLOCATE=N --env BOOT_MODE=windows_secure \
   --volume "$work/storage:/storage" --volume "$work/storage/windows.iso:/custom.iso:ro" \

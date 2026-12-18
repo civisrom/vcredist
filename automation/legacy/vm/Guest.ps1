@@ -7,6 +7,7 @@ $port = New-Object System.IO.Ports.SerialPort 'COM1',115200
 $port.Open()
 function Send-Event([string] $Text) { $port.WriteLine("AIO $Text") }
 $logs = "$env:ProgramData\civisrom\VisualCppRedist\logs"
+$local = 'C:\RuntimeVM'
 $stage = 'startup'
 function Assert-Guest($Ok, $Name) {
     if (-not $Ok) { throw "assertion $Name" }
@@ -19,7 +20,7 @@ function Invoke-Package([string] $Name, [string] $Arguments, [switch] $Failure) 
     if ($Arguments.StartsWith('/')) {
         $file = "$dvd\Runtimes_AIO_x86_x64.exe"
     } else {
-        $file = "$dvd\payload\Installer.cmd"
+        $file = "$local\payload\Installer.cmd"
         $Arguments += ' -Quiet'
     }
     $p = Start-Process $file -ArgumentList $Arguments -PassThru -Wait
@@ -32,7 +33,22 @@ function Invoke-Package([string] $Name, [string] $Arguments, [switch] $Failure) 
     }
     if (!$report.success -or @(0,3010) -notcontains $p.ExitCode) {
         foreach ($item in $report.packages) {
-            if ($item.status -eq 'failed') { Send-Event "ERROR $($item.id) $($item.exitCode)" }
+            if ($item.status -ne 'failed') { continue }
+            Send-Event "ERROR $($item.id) $($item.exitCode)"
+            # Distinguish patch removal from the MSI install. Keep paths and
+            # arbitrary Windows Installer properties out of the serial log.
+            foreach ($suffix in @('-patch.log','.log')) {
+                $file = Join-Path $fresh[0].FullName ($item.id + $suffix)
+                if (!(Test-Path $file)) { continue }
+                Send-Event "LOG $($item.id)$suffix"
+                Get-Content $file | ForEach-Object {
+                    if ($_ -match 'Action ended [0-9:]+: (\w+)\. Return value ([23])\.') {
+                        "ACTION $($Matches[1]) $($Matches[2])"
+                    } elseif ($_ -match '(?:Error |Note: 1: )(\d{4})\b') {
+                        "MSI $($Matches[1])"
+                    }
+                } | Select-Object -Last 8 | ForEach-Object { Send-Event $_ }
+            }
         }
         throw "exit $($p.ExitCode)"
     }
@@ -76,6 +92,12 @@ try {
         return
     }
     Send-Event "CLEAN $build $arch"
+    # The real SFX extracts to a fixed disk. A DVD source triggers different
+    # Windows Installer media and source resolution during reinstall.
+    $stage = 'stage-files'
+    $null = New-Item -ItemType Directory -Path $local
+    Copy-Item "$dvd\payload" -Destination $local -Recurse
+    Copy-Item "$dvd\vc2010-*.exe" -Destination $local
     $empty = Invoke-Package 'clean-check' '-Mode check'
     Assert-Guest ($empty.packages.Count -eq $count) 'package-count'
     Assert-Status $empty @('planned-install','planned-update','skipped')
@@ -83,11 +105,17 @@ try {
     Assert-Status $update @('skipped','updated')
     Invoke-Package 'invalid' '-Components dotnet-10.0' -Failure
     $stage = 'old-vc2010'
-    $old = @(Get-ChildItem "$dvd\vc2010-*.exe")
+    $old = @(Get-ChildItem "$local\vc2010-*.exe")
     Assert-Guest ($old.Count -eq $(if ($arch -eq 'x64') { 2 } else { 1 })) 'baseline-count'
     foreach ($file in $old) {
         $p = Start-Process $file.FullName -ArgumentList '/q /norestart' -Wait -PassThru
         Assert-Guest (@(0,3010) -contains $p.ExitCode) 'baseline-install'
+    }
+    $baseline = Invoke-Package 'baseline-check' '-Mode check -Components vc2010'
+    $targets = @($baseline.packages | Where-Object { $_.id -like '2010-*' })
+    Assert-Guest ($targets.Count -eq $old.Count) 'vc2010-count'
+    foreach ($item in $targets) {
+        Assert-Guest ($item.status -eq 'planned-update' -and $item.before -eq '10.0.40219.325') 'baseline-version'
     }
     $one = Invoke-Package 'selection-update' '-Mode update -Components vc2010'
     Assert-Status $one @('updated','not-selected')
