@@ -37,7 +37,7 @@ wiminfo "$(find . -iname install.wim -print -quit)" --extract-xml=wim.xml
 python3 "$src/Image.py" wim.xml "$build" "$CLIENT_ARCH" > tests/Autounattend.xml
 printf '%s %s\n' "$build" "$CLIENT_ARCH" > tests/platform.txt
 cp "$src/Guest.ps1" tests/
-printf '@echo off\r\nif exist C:\\RuntimeVM-reboot.txt exit /b 0\r\necho AIO DVD>COM1\r\npowershell.exe -NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File "%%~dp0Guest.ps1"\r\nif errorlevel 1 echo AIO FAIL guest>COM1\r\n' > tests/RuntimeVM.cmd
+printf '@echo off\r\necho AIO DVD>COM1\r\npowershell.exe -NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File "%%~dp0Guest.ps1" %%*\r\nif errorlevel 1 echo AIO FAIL guest>COM1\r\n' > tests/RuntimeVM.cmd
 # Reuse the signed Microsoft VC2010 baseline from the modern upgrade test.
 for arch in x86 x64; do
     if [[ "$arch" == x64 && "$CLIENT_ARCH" == x86 ]]; then continue; fi
@@ -56,7 +56,6 @@ cp "$dist/$exe" tests/
 test -f tests/payload/Platform.exe
 jq -e '.legacy.base | length == 15' tests/payload/manifest.json >/dev/null
 genisoimage -quiet -J -joliet-long -iso-level 3 -r -o tests.iso tests
-qemu-img create -f qcow2 disk.qcow2 36G
 sudo setfacl -m "u:$(id -un):rw" /dev/kvm
 # Give 32-bit Windows a stable CPU with PAE, NX and SSE2 across runner
 # generations. The host model failed on first disk boot (0xc0000001).
@@ -64,16 +63,22 @@ cpu=host
 if [[ "$CLIENT_ARCH" == x86 ]]; then cpu=Nehalem-v1; fi
 # One blank disk, two read-only DVDs, no NIC or host shares. COM1 is the
 # only output. The VM never receives the checkout, runner environment or token.
-qemu-system-x86_64 -machine pc,accel=kvm -cpu "$cpu" -smp 2 -m 3000 -display none -nic none \
-  -monitor unix:monitor.sock,server=on,wait=off -serial file:serial.log -boot once=d -rtc base=localtime \
-  -drive file=disk.qcow2,format=qcow2,if=ide,index=0 \
-  -drive file=windows.iso,media=cdrom,format=raw,if=ide,index=2,readonly=on \
-  -drive file=tests.iso,media=cdrom,format=raw,if=ide,index=3,readonly=on &
-vm=$!
+start_vm() {
+    qemu-img create -f qcow2 "$1.qcow2" 36G
+    qemu-system-x86_64 -machine "pc,accel=$1" -cpu "$2" -smp 2 -m 3000 -display none -nic none \
+      -monitor unix:monitor.sock,server=on,wait=off -serial file:serial.log -boot once=d -rtc base=localtime \
+      -drive "file=$1.qcow2,format=qcow2,if=ide,index=0" \
+      -drive file=windows.iso,media=cdrom,format=raw,if=ide,index=2,readonly=on \
+      -drive file=tests.iso,media=cdrom,format=raw,if=ide,index=3,readonly=on &
+    vm=$!
+}
+start_vm kvm "$cpu"
 trap 'kill "$vm" 2>/dev/null || true' EXIT
 boot=$SECONDS
+setup_deadline=$((boot + 1500))
 deadline=$((boot + 4000))
 lines=0
+rebooting=false
 while (( SECONDS < deadline )); do
     kill -0 "$vm"
     if [[ -s serial.log ]]; then
@@ -81,21 +86,37 @@ while (( SECONDS < deadline )); do
         tail -n "+$((lines + 1))" events | sed 's/^/::notice::/'
         lines=$(wc -l <events)
         if grep -q '^AIO FAIL' events; then exit 1; fi
+        if [[ $rebooting == false && ! -e tcg.qcow2 ]] && grep -qx 'AIO REBOOT' events; then
+            rebooting=true
+            deadline=$((SECONDS + 600))
+        fi
         if grep -qx "AIO PASS $build $CLIENT_ARCH reboot" events; then
             grep -qx "AIO CLEAN $build $CLIENT_ARCH" events
             grep -qx 'AIO REBOOT' events
+            grep -q '^AIO RESUME' events
             echo "### $CLIENT_OS $CLIENT_ARCH" >> "$GITHUB_STEP_SUMMARY"
             grep -E '^AIO (PASS|TRIAL|SKIP)' events >> "$GITHUB_STEP_SUMMARY"
             exit 0
         fi
     fi
-    if (( SECONDS > boot + 1500 )) && ! grep -q '^AIO CLEAN ' serial.log; then
-        du -h disk.qcow2
+    # Some KVM hosts stall in 32-bit Windows PE. Retry only before the
+    # first guest signal, on a fresh disk with software CPU emulation.
+    if [[ "$CLIENT_ARCH" == x86 && ! -e tcg.qcow2 && ! -s serial.log ]] && (( SECONDS > boot + 900 )); then
+        kill "$vm"
+        wait "$vm" || true
+        [[ ! -s serial.log ]] || exit 1
+        echo '::warning::No 32-bit guest signal after 15 minutes. Retrying setup with QEMU TCG.'
+        start_vm tcg max
+        setup_deadline=$((SECONDS + 3000))
+        deadline=$((SECONDS + 5100))
+    fi
+    if (( SECONDS > setup_deadline )) && ! grep -q '^AIO CLEAN ' serial.log; then
+        du -h ./*.qcow2
         # Report only known setup states, never screenshots or free-form OCR.
         sudo apt-get install -y --no-install-recommends socat tesseract-ocr tesseract-ocr-eng
         (echo 'screendump setup.ppm'; sleep 2) | socat - UNIX-CONNECT:monitor.sock >/dev/null
         tesseract setup.ppm stdout 2>/dev/null | grep -Eio 'Windows Setup|installing Windows|getting (files )?ready|license terms|product key|password|sign in|please wait|personalize|settings|error|cannot|failed|unattend(ed)?|audit mode|0x[0-9a-f]{8}|[0-9]{1,3}%' || true
-        echo "Windows did not start the guest tests within 25 minutes." >&2
+        echo "Windows did not start the guest tests within the setup deadline." >&2
         exit 1
     fi
     sleep 10

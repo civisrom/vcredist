@@ -36,6 +36,12 @@
         <RunSynchronousCommand wcm:action="add">
           <Order>1</Order>
           <Path>cmd.exe /d /c "echo AIO AUDIT&gt;COM1 &amp; for %i in (D E F G) do if exist %i:\RuntimeVM.cmd call %i:\RuntimeVM.cmd"</Path>
+          <WillReboot>Always</WillReboot>
+        </RunSynchronousCommand>
+        <RunSynchronousCommand wcm:action="add">
+          <Order>2</Order>
+          <Path>cmd.exe /d /c "echo AIO RESUME&gt;COM1 &amp; for %i in (D E F G) do if exist %i:\RuntimeVM.cmd call %i:\RuntimeVM.cmd -AfterReboot"</Path>
+          <WillReboot>Never</WillReboot>
         </RunSynchronousCommand>
       </RunSynchronous>
     </component>

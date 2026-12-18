@@ -15,7 +15,7 @@ jobs:
   guest:
     name: ${{ matrix.os }} ${{ matrix.arch }} VM
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 130
     strategy:
       fail-fast: false
       matrix:

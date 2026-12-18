@@ -1,4 +1,5 @@
 # Runs under stock Windows PowerShell 2.0, 3.0 and 4.0 on a disposable, offline guest.
+param([switch] $AfterReboot)
 $ErrorActionPreference = 'Stop'
 $dvd = Split-Path -Parent $MyInvocation.MyCommand.Path
 if ($env:COMPUTERNAME -ne 'RUNTIMEVM' -or (New-Object IO.DriveInfo($dvd)).DriveType -ne 'CDRom' -or
@@ -82,12 +83,18 @@ try {
     $serializer = New-Object System.Web.Script.Serialization.JavaScriptSerializer
     $count = if ($arch -eq 'x64') { 15 } else { 8 }
     $state = 'C:\RuntimeVM-reboot.txt'
-    if (Test-Path $state) {
+    if ($AfterReboot) {
         $stage = 'reboot'
-        Assert-Guest ((Get-Content $state) -ne $os.LastBootUpTime) 'no-reboot'
+        $saved = @(Get-Content $state)
+        Assert-Guest ($saved.Count -ge 2 -and $saved[0] -ne $os.LastBootUpTime) 'no-reboot'
         $check = Invoke-Package 'after-reboot' '-Mode check'
         Assert-Guest ($check.packages.Count -eq $count) 'package-count'
         Assert-Status $check @('skipped')
+        foreach ($component in $saved[1..($saved.Count - 1)]) {
+            $check = Invoke-Package "verify-$component" "-Mode check -Components $component"
+            Assert-Status $check @('skipped','not-selected')
+            Assert-Guest (@($check.packages | Where-Object { $_.status -eq 'skipped' }).Count -gt 0) 'missing-trial'
+        }
         Send-Event "PASS $build $arch reboot"
         return
     }
@@ -136,18 +143,18 @@ try {
 
     $trials = @('vc14')
     if ($build -eq 9600) { $trials += @('vstor','dotnet-6.0') }
+    $saved = @($os.LastBootUpTime)
     foreach ($component in $trials) {
         $trial = Invoke-Package "trial-$component" "-Components $component"
         Assert-Status $trial @('installed','updated','skipped','not-selected','pending-reboot')
         Send-Event "TRIAL $component $arch"
+        $saved += $component
         if ($trial.rebootRequired) { break }
     }
-    $stage = 'schedule'
-    $os.LastBootUpTime | Set-Content $state
-    & schtasks.exe /Create /SC ONSTART /TN RuntimeVM /RU SYSTEM /TR "powershell.exe -NoProfile -ExecutionPolicy Bypass -File $dvd\Guest.ps1" /F | Out-Null
-    Assert-Guest ($LASTEXITCODE -eq 0) 'schedule'
+    # Windows Setup owns the reboot and resumes the next auditUser command.
+    $stage = 'save-state'
+    $saved | Set-Content $state
     Send-Event 'REBOOT'
-    & shutdown.exe /r /t 5
 } catch {
     $line = $_.InvocationInfo.ScriptLineNumber
     Send-Event "FAIL $stage line $line"
