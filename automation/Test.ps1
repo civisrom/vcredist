@@ -82,6 +82,61 @@ Assert-Throws { Assert-NoSourceRegression $publishedSources @(New-CurrentSources
 Assert-NoSourceRegression $publishedSources @(New-CurrentSources | Where-Object { $_.id -ne 'vc2005-x86' })
 $checks++
 
+# Reproduce the December rollback without contacting Microsoft. Keep the doubles
+# local so the rest of the suite still uses the real download and signature code.
+& {
+    $previous = @(foreach ($arch in 'x86', 'x64') {
+        [pscustomobject]@{ id = "vc14-$arch"; version = '14.52.37029.0'; policy = 'microsoft-current'
+            url = "https://download.visualstudio.microsoft.com/VC_redist.$arch.exe"
+            sha256 = $(if ($arch -eq 'x86') { 'a' * 64 } else { 'b' * 64 }) }
+    })
+    function New-VcPair($X86, $X64) {
+        [ordered]@{ id = 'vc14-x86'; version = $X86; url = 'current-x86'; sha256 = 'c' * 64 }
+        [ordered]@{ id = 'vc14-x64'; version = $X64; url = 'current-x64'; sha256 = 'd' * 64 }
+    }
+    $fetched = @{}
+    $signed = @{}
+    function Save-Download($Url, $Path, [switch] $Microsoft, $Sha256) {
+        $source = $previous | Where-Object url -eq $Url
+        if (-not $Microsoft -or $Sha256 -ne $source.sha256 -or [IO.Path]::GetFileName($Path) -ne "$($source.id).exe") { throw 'Unpinned or misdirected download' }
+        $fetched[$Path] = $Url
+        $Url
+    }
+    function Assert-MicrosoftSignature($Path) { $signed[$Path] = $true }
+    function Get-InstallerVersion($Path) { '14.52.37029.0' }
+    $pair = @(New-VcPair '14.52.37025.0' '14.52.37025.0')
+    Resolve-Vc14Sources $previous $pair $PSScriptRoot
+    Assert-NoSourceRegression $previous $pair
+    foreach ($item in $previous) {
+        $selected = $pair | Where-Object id -eq $item.id
+        $path = Join-Path $PSScriptRoot "$($item.id).exe"
+        Assert-Equal $fetched[$path] $item.url 'Restore each architecture from its published Microsoft URL'
+        Assert-Equal $signed[$path] $true 'Check the restored signature'
+        Assert-Equal $selected.sha256 $item.sha256 'Fingerprint uses the restored bytes'
+        Assert-Equal $selected.url $item.url 'Manifest records the actual source'
+        Assert-Equal $selected.version $item.version 'Manifest records the restored version'
+    }
+    $mixed = @(New-VcPair '14.52.37030.0' '14.52.37029.0')
+    Resolve-Vc14Sources $previous $mixed $PSScriptRoot
+    Assert-Equal ($mixed.version -join ',') '14.52.37029.0,14.52.37029.0' 'Avoid a mixed release during a staggered rollout'
+    Assert-Throws { Resolve-Vc14Sources @() @(New-VcPair '14.52.37030.0' '14.52.37029.0') $PSScriptRoot } 'No published pair for a split rollout'
+    $fetched.Clear()
+    foreach ($version in '14.52.37029.0', '14.52.37030.0') {
+        $pair = @(New-VcPair $version $version)
+        Resolve-Vc14Sources @() $pair $PSScriptRoot
+        Resolve-Vc14Sources $previous $pair $PSScriptRoot
+        Assert-Equal $pair[0].url 'current-x86' 'Keep matching or newer releases from the permanent links'
+    }
+    Assert-Equal $fetched.Count 0 'Do not fetch the previous version unnecessarily'
+    $pair = @(New-VcPair '14.52.37025.0' '14.52.37025.0')
+    Assert-Throws { Resolve-Vc14Sources @($previous[0]) $pair $PSScriptRoot } 'Incomplete fallback pair'
+    $previous[0].sha256 = ''
+    Assert-Throws { Resolve-Vc14Sources $previous $pair $PSScriptRoot } 'No unpinned fallback'
+    $previous[0].sha256 = 'a' * 64
+    function Get-InstallerVersion($Path) { '14.52.37025.0' }
+    Assert-Throws { Resolve-Vc14Sources $previous $pair $PSScriptRoot } 'Restored file must have the published version'
+} 6>$null
+
 $staleNow = [datetime]'2026-10-05'
 Assert-Equal (Get-StaleSourceMessage 'vc14-x64' '14.51' $staleNow.AddDays(-270) $staleNow 270) $null 'A release within the allowed age is current'
 Assert-Equal ((Get-StaleSourceMessage 'vc14-x64' '14.51.36247.0' $staleNow.AddDays(-271) $staleNow 270) -like 'vc14-x64 14.51.36247.0 was signed 2026-01-07, 271 days ago*') $true 'An unchanged permanent link is reported with its version and age'

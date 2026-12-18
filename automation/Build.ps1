@@ -42,20 +42,29 @@ function Receive-Source($Source, [switch] $Legacy) {
     } else {
         Assert-MicrosoftSignature $path
     }
-    $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($path).FileVersion
-    if ($Source['minimumVersion']) {
-        if ($version -notmatch '\d+\.\d+\.\d+(?:\.\d+)?') { throw "No file version: $path" }
-        $version = $Matches[0]
-        if ([version] $version -lt [version] $Source.minimumVersion) { throw "Microsoft returned an older package: $($Source.id) $version" }
-    }
+    $version = if ($Source['minimumVersion']) { Get-InstallerVersion $path } else { [Diagnostics.FileVersionInfo]::GetVersionInfo($path).FileVersion }
     if ($Source.id -like 'vc14-*' -and ([version] $version).Major -ne 14) { throw 'A new VC++ family requires review of its build and install recipe.' }
     $sources.Add([ordered]@{ id = $Source.id; url = $resolved; sha256 = $hash; version = $version; policy = $(if ($Legacy) { 'pinned-legacy-monitor' } else { 'microsoft-current' }) })
     Write-Host "$($Source.id): $version, SHA256 $hash"
 }
 
+$publishedSources = @()
+if ($env:GITHUB_REPOSITORY -and $env:GH_TOKEN) {
+    $published = & gh release list --repo $env:GITHUB_REPOSITORY --exclude-drafts --limit 1 --json tagName
+    if ($LASTEXITCODE -ne 0) { throw 'Could not read the published releases.' }
+    if (@($published | ConvertFrom-Json).Count) {
+        $publishedDirectory = Join-Path $downloads 'published'
+        Invoke-Checked 'gh' @('release', 'download', '--repo', $env:GITHUB_REPOSITORY, '--pattern', 'manifest.json', '--dir', $publishedDirectory)
+        $publishedSources = @((Get-Content (Join-Path $publishedDirectory 'manifest.json') -Raw | ConvertFrom-Json).sources)
+    }
+}
+
 foreach ($source in $catalog.current) { Receive-Source $source }
-$vc14 = @($sources | Where-Object { $_.id -like 'vc14-*' } | ForEach-Object { $_.version } | Select-Object -Unique)
-if ($vc14.Count -ne 1) { throw "Microsoft serves different VC++ v14 versions for x86 and x64: $($vc14 -join ', ')" }
+Resolve-Vc14Sources $publishedSources $sources.ToArray() $downloads
+foreach ($source in $catalog.current | Where-Object { $_['minimumVersion'] }) {
+    $version = ($sources | Where-Object id -eq $source.id).version
+    if ([version] $version -lt [version] $source.minimumVersion) { throw "Microsoft returned an older package: $($source.id) $version" }
+}
 # Reported by a separate job: the package is still built from what is served.
 $stale = @(foreach ($source in $catalog.current | Where-Object { $_['staleAfterDays'] }) {
     $version = ($sources | Where-Object { $_.id -eq $source.id }).version
@@ -94,15 +103,9 @@ foreach ($channel in $channels) {
     }
 }
 
-if ($env:GITHUB_REPOSITORY -and $env:GH_TOKEN) {
-    $published = & gh release list --repo $env:GITHUB_REPOSITORY --exclude-drafts --limit 1 --json tagName
-    if ($LASTEXITCODE -ne 0) { throw 'Could not read the published releases.' }
-    if (@($published | ConvertFrom-Json).Count) {
-        $publishedDirectory = Join-Path $downloads 'published'
-        Invoke-Checked 'gh' @('release', 'download', '--repo', $env:GITHUB_REPOSITORY, '--pattern', 'manifest.json', '--dir', $publishedDirectory)
-        Assert-NoSourceRegression @((Get-Content (Join-Path $publishedDirectory 'manifest.json') -Raw | ConvertFrom-Json).sources) $sources.ToArray()
-        Write-Host 'No source is older than in the published release.'
-    }
+if ($publishedSources.Count) {
+    Assert-NoSourceRegression $publishedSources $sources.ToArray()
+    Write-Host 'No source is older than in the published release.'
 }
 
 # Include all build/install recipes, not timestamps, in the artifact identity.

@@ -47,6 +47,45 @@ function Assert-NoSourceRegression([object[]] $Previous, [object[]] $Current) {
     }
 }
 
+function Get-InstallerVersion([string] $Path) {
+    $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path).FileVersion
+    if ($version -notmatch '\d+\.\d+\.\d+(?:\.\d+)?') { throw "No file version: $Path" }
+    $Matches[0]
+}
+
+# Microsoft can roll back both permanent links or update them at different times.
+# Use the last published pair together, including its bytes in the build identity.
+function Resolve-Vc14Sources([object[]] $Previous, [object[]] $Current, [string] $Downloads) {
+    $pair = @($Current | Where-Object id -like 'vc14-*' | Sort-Object { $_.id })
+    $prior = @($Previous | Where-Object id -like 'vc14-*' | Sort-Object { $_.id })
+    if ($pair.Count -ne 2 -or $pair[0].id -ne 'vc14-x64' -or $pair[1].id -ne 'vc14-x86') { throw 'Expected VC++ v14 x64 and x86.' }
+    $matched = $pair[0].version -eq $pair[1].version
+    if (-not $prior.Count) {
+        if (-not $matched) { throw "Microsoft serves different VC++ v14 versions for x86 and x64: $($pair.version -join ', ')" }
+        return
+    }
+    if ($prior.Count -ne 2 -or $prior[0].id -ne $pair[0].id -or $prior[1].id -ne $pair[1].id -or
+        $prior[0].version -ne $prior[1].version -or $prior[0].version -notmatch '^14\.\d+\.\d+(?:\.\d+)?$') {
+        throw 'Invalid published VC++ v14 pair.'
+    }
+    if ($matched -and [version] $pair[0].version -ge [version] $prior[0].version) { return }
+
+    Write-Host "::warning::Microsoft serves VC++ v14 x86 $($pair[1].version), x64 $($pair[0].version). Restoring published pair $($prior[0].version)."
+    foreach ($source in $pair) {
+        $old = $prior | Where-Object id -eq $source.id
+        if ($old.policy -ne 'microsoft-current' -or $old.sha256 -notmatch '^[a-f0-9]{64}$') { throw "Invalid published source: $($old.id)" }
+        $path = Join-Path $Downloads "$($source.id).exe"
+        $resolved = Save-Download $old.url $path -Microsoft -Sha256 $old.sha256
+        Assert-MicrosoftSignature $path
+        $version = Get-InstallerVersion $path
+        if ($version -ne $old.version) { throw "Unexpected version for $($old.id): $version instead of $($old.version)" }
+        $source.url = $resolved
+        $source.sha256 = $old.sha256
+        $source.version = $version
+        Write-Host "$($source.id): $version, SHA256 $($source.sha256)"
+    }
+}
+
 # Check every redirect, not only the first and last host. A single network
 # failure must not cost a whole month until the next scheduled build.
 function Save-Download([string] $Url, [string] $Path, [switch] $Microsoft, [string] $Sha256) {
