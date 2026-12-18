@@ -82,6 +82,10 @@ try {
     $null = [Reflection.Assembly]::LoadWithPartialName('System.Web.Extensions')
     $serializer = New-Object System.Web.Script.Serialization.JavaScriptSerializer
     $count = if ($arch -eq 'x64') { 15 } else { 8 }
+    # Derive the expected count independently of the generated catalog.
+    $platforms = if ($arch -eq 'x64') { 2 } else { 1 }
+    if ($build -ge 9200) { $count += $platforms }
+    if ($build -eq 9600) { $count += 1 + $platforms }
     $state = 'C:\RuntimeVM-reboot.txt'
     if ($AfterReboot) {
         $stage = 'reboot'
@@ -141,15 +145,12 @@ try {
     Assert-Status $repair @('repaired','skipped')
     Assert-Guest (@($repair.packages | Where-Object { $_.status -eq 'repaired' }).Count -gt 0) 'no-repair'
 
-    $trials = @('vc14')
-    if ($build -eq 9600) { $trials += @('vstor','dotnet-6.0') }
-    $saved = @($os.LastBootUpTime)
-    foreach ($component in $trials) {
-        $trial = Invoke-Package "trial-$component" "-Components $component"
+    $saved = @($os.LastBootUpTime, 'vc14')
+    if ($build -eq 9600) { $saved += @('vstor','dotnet-6.0') }
+    if ($build -eq 7601) {
+        $trial = Invoke-Package 'trial-vc14' '-Components vc14'
         Assert-Status $trial @('installed','updated','skipped','not-selected','pending-reboot')
-        Send-Event "TRIAL $component $arch"
-        $saved += $component
-        if ($trial.rebootRequired) { break }
+        Send-Event "TRIAL vc14 $arch"
     }
     # Windows Setup owns the reboot and resumes the next auditUser command.
     $stage = 'save-state'

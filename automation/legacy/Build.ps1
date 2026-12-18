@@ -40,7 +40,11 @@ function Add-LegacyPayload($Payload, $Downloads, $Packages, $Sources) {
         vsto = @($vsto.id)
         desktop = @($net.id)
         # Optional runtimes are opt-in for trials until each clean guest passes.
-        validated = [ordered]@{ '7601' = @(); '9200' = @(); '9600' = @() }
+        validated = [ordered]@{
+            '7601' = @()
+            '9200' = @('vc14')
+            '9600' = @('vc14','vstor','dotnet-6.0')
+        }
     }
 }
 
