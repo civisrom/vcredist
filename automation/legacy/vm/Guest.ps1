@@ -82,10 +82,20 @@ try {
     $update = Invoke-Package 'update-only' '-Mode update'
     Assert-Status $update @('skipped','updated')
     Invoke-Package 'invalid' '-Components dotnet-10.0' -Failure
-    $one = Invoke-Package 'selection' '-Components vc2010'
-    Assert-Status $one @('installed','updated','skipped','not-selected')
+    $stage = 'old-vc2010'
+    $old = @(Get-ChildItem "$dvd\vc2010-*.exe")
+    Assert-Guest ($old.Count -eq $(if ($arch -eq 'x64') { 2 } else { 1 })) 'baseline-count'
+    foreach ($file in $old) {
+        $p = Start-Process $file.FullName -ArgumentList '/q /norestart' -Wait -PassThru
+        Assert-Guest (@(0,3010) -contains $p.ExitCode) 'baseline-install'
+    }
+    $one = Invoke-Package 'selection-update' '-Mode update -Components vc2010'
+    Assert-Status $one @('updated','not-selected')
     foreach ($item in $one.packages) {
         Assert-Guest (($item.status -ne 'not-selected') -eq ($item.id -like '2010-*')) 'selection'
+        if ($item.status -eq 'updated') {
+            Assert-Guest ($item.before -eq '10.0.40219.325' -and $item.after -eq '10.0.40219.473') 'patch-level'
+        }
     }
     $full = Invoke-Package 'sfx' '/ai /gm2'
     Assert-Guest ($full.packages.Count -eq $count) 'package-count'

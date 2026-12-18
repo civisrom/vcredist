@@ -30,7 +30,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: runtimes-${{ github.ref }}
+  group: ${{ (inputs.universal || github.ref == 'refs/heads/feature/legacy-windows') && 'universal' || 'runtimes' }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:

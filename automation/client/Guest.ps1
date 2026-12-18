@@ -11,6 +11,17 @@ $null = New-Item -ItemType Directory -Path $root -Force
 $null = Start-Transcript -Path "$share\guest.log" -Append
 $success = $false
 $rebootReady = $false
+# Windows PowerShell transcripts omit stderr from child processes. Preserve the
+# assertion or parser error so a failed guest test can be diagnosed from CI.
+function Invoke-UnitTests([string] $Shell, [string] $Name) {
+    $errors = Join-Path $root 'test-stderr.txt'
+    $process = Start-Process $Shell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$root\automation\Test.ps1`"" -Wait -PassThru -NoNewWindow -RedirectStandardError $errors -RedirectStandardOutput "$root\test-stdout.txt"
+    Get-Content "$root\test-stdout.txt" | ForEach-Object { Write-Host $_ }
+    if ($process.ExitCode -ne 0) {
+        Get-Content $errors -Tail 16 | ForEach-Object { Write-Host $_ }
+        throw "$Name tests failed with exit code $($process.ExitCode)."
+    }
+}
 try {
     if (-not $resumed) {
         Copy-Item "$share\automation", "$share\installer" $root -Recurse -Force
@@ -41,10 +52,8 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Interactive repeat after reboot failed.' }
         $success = $true
     } else {
-        & "$root\pwsh\pwsh.exe" -NoProfile -File "$root\automation\Test.ps1" | Out-Host
-        if ($LASTEXITCODE -ne 0) { throw 'PowerShell 7 tests failed.' }
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root\automation\Test.ps1" | Out-Host
-        if ($LASTEXITCODE -ne 0) { throw 'Windows PowerShell tests failed.' }
+        Invoke-UnitTests "$root\pwsh\pwsh.exe" 'PowerShell 7'
+        Invoke-UnitTests "$PSHOME\powershell.exe" 'Windows PowerShell'
         & powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "$root\automation\Test-Interface.ps1" -PayloadRoot "$root\installer" -ScreenshotDirectory "$share\screenshots\layout" | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'Client interface layout tests failed.' }
         & "$root\pwsh\pwsh.exe" -NoProfile -File "$root\automation\Smoke.ps1" -ClientWindows $platform | Out-Host
