@@ -1,0 +1,117 @@
+# Runs under stock Windows PowerShell 2.0, 3.0 and 4.0 on a disposable, offline guest.
+$ErrorActionPreference = 'Stop'
+$dvd = Split-Path -Parent $MyInvocation.MyCommand.Path
+if ($env:COMPUTERNAME -ne 'RUNTIMEVM' -or (New-Object IO.DriveInfo($dvd)).DriveType -ne 'CDRom' -or
+    -not (Test-Path "$dvd\platform.txt")) { throw 'Disposable DVD guest required.' }
+$port = New-Object System.IO.Ports.SerialPort 'COM1',115200
+$port.Open()
+function Send-Event([string] $Text) { $port.WriteLine("AIO $Text") }
+$logs = "$env:ProgramData\civisrom\VisualCppRedist\logs"
+$stage = 'startup'
+function Assert-Guest($Ok, $Name) {
+    if (-not $Ok) { throw "assertion $Name" }
+}
+
+function Invoke-Package([string] $Name, [string] $Arguments, [switch] $Failure) {
+    $script:stage = $Name
+    Send-Event "BEGIN $Name"
+    $old = @(Get-ChildItem -Path $logs -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+    if ($Arguments.StartsWith('/')) {
+        $file = "$dvd\Runtimes_AIO_x86_x64.exe"
+    } else {
+        $file = "$dvd\payload\Installer.cmd"
+        $Arguments += ' -Quiet'
+    }
+    $p = Start-Process $file -ArgumentList $Arguments -PassThru -Wait
+    $fresh = @(Get-ChildItem $logs | Where-Object { $old -notcontains $_.Name })
+    Assert-Guest ($fresh.Count -eq 1) 'report-count'
+    $report = $serializer.DeserializeObject([IO.File]::ReadAllText((Join-Path $fresh[0].FullName 'report.json')))
+    if ($Failure) {
+        Assert-Guest ($p.ExitCode -eq 1 -and !$report.success) 'failure-not-rejected'
+        return
+    }
+    if (!$report.success -or @(0,3010) -notcontains $p.ExitCode) {
+        foreach ($item in $report.packages) {
+            if ($item.status -eq 'failed') { Send-Event "ERROR $($item.id) $($item.exitCode)" }
+        }
+        throw "exit $($p.ExitCode)"
+    }
+    Assert-Guest ($report.build -eq $build) 'os-version'
+    foreach ($item in $report.packages) {
+        Assert-Guest ($arch -eq 'x64' -or $item.arch -eq 'x86') 'foreign-architecture'
+        Assert-Guest ($item.id -notmatch '(^2026-|^windowsdesktop-(?!6\.0-))') 'modern-runtime'
+    }
+    Send-Event "OK $Name"
+    return $report
+}
+
+function Assert-Status($Report, [string[]] $Allowed) {
+    foreach ($package in $Report.packages) {
+        if ($Allowed -notcontains $package.status) {
+            Send-Event "ERROR $($package.id) $($package.status)"
+            throw 'package-status'
+        }
+    }
+}
+
+try {
+    $target = ([IO.File]::ReadAllText("$dvd\platform.txt")).Trim().Split(' ')
+    $build = [int] $target[0]
+    $arch = $target[1]
+    $os = Get-WmiObject Win32_OperatingSystem
+    Assert-Guest ($os.BuildNumber -eq "$build" -and $os.ProductType -eq 1) 'wrong-guest'
+    Assert-Guest (($env:PROCESSOR_ARCHITECTURE -eq 'AMD64') -eq ($arch -eq 'x64')) 'wrong-arch'
+    Assert-Guest ($build -ne 7601 -or $os.ServicePackMajorVersion -eq 1) 'no-sp1'
+    $null = [Reflection.Assembly]::LoadWithPartialName('System.Web.Extensions')
+    $serializer = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+    $count = if ($arch -eq 'x64') { 15 } else { 8 }
+    $state = 'C:\RuntimeVM-reboot.txt'
+    if (Test-Path $state) {
+        $stage = 'reboot'
+        Assert-Guest ((Get-Content $state) -ne $os.LastBootUpTime) 'no-reboot'
+        $check = Invoke-Package 'after-reboot' '-Mode check'
+        Assert-Guest ($check.packages.Count -eq $count) 'package-count'
+        Assert-Status $check @('skipped')
+        Send-Event "PASS $build $arch reboot"
+        return
+    }
+    Send-Event "CLEAN $build $arch"
+    $empty = Invoke-Package 'clean-check' '-Mode check'
+    Assert-Guest ($empty.packages.Count -eq $count) 'package-count'
+    Assert-Status $empty @('planned-install','planned-update','skipped')
+    $update = Invoke-Package 'update-only' '-Mode update'
+    Assert-Status $update @('skipped','updated')
+    Invoke-Package 'invalid' '-Components dotnet-10.0' -Failure
+    $one = Invoke-Package 'selection' '-Components vc2010'
+    Assert-Status $one @('installed','updated','skipped','not-selected')
+    foreach ($item in $one.packages) {
+        Assert-Guest (($item.status -ne 'not-selected') -eq ($item.id -like '2010-*')) 'selection'
+    }
+    $full = Invoke-Package 'sfx' '/ai /gm2'
+    Assert-Guest ($full.packages.Count -eq $count) 'package-count'
+    Assert-Status $full @('installed','updated','skipped')
+    $again = Invoke-Package 'repeat' '-Mode install'
+    Assert-Status $again @('skipped')
+    $repair = Invoke-Package 'repair' '-Mode repair'
+    Assert-Status $repair @('repaired','skipped')
+    Assert-Guest (@($repair.packages | Where-Object { $_.status -eq 'repaired' }).Count -gt 0) 'no-repair'
+
+    $trials = @('vc14')
+    if ($build -eq 9600) { $trials += @('vstor','dotnet-6.0') }
+    foreach ($component in $trials) {
+        $trial = Invoke-Package "trial-$component" "-Components $component"
+        Assert-Status $trial @('installed','updated','skipped','not-selected','pending-reboot')
+        Send-Event "TRIAL $component $arch"
+        if ($trial.rebootRequired) { break }
+    }
+    $stage = 'schedule'
+    $os.LastBootUpTime | Set-Content $state
+    & schtasks.exe /Create /SC ONSTART /TN RuntimeVM /RU SYSTEM /TR "powershell.exe -NoProfile -ExecutionPolicy Bypass -File $dvd\Guest.ps1" /F | Out-Null
+    Assert-Guest ($LASTEXITCODE -eq 0) 'schedule'
+    Send-Event 'REBOOT'
+    & shutdown.exe /r /t 5
+} catch {
+    $line = $_.InvocationInfo.ScriptLineNumber
+    Send-Event "FAIL $stage line $line"
+    exit 1
+} finally { $port.Close() }

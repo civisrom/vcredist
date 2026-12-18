@@ -5,6 +5,10 @@ on:
     - cron: '23 6 1,16 * *'
   workflow_dispatch:
     inputs:
+      universal:
+        description: 'Проверить единый EXE на старых и новых Windows без публикации'
+        type: boolean
+        default: false
       force_build:
         description: 'Собрать заново, даже если такой набор уже есть'
         type: boolean
@@ -18,7 +22,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: [master, 'automation/**']
+    branches: [master, 'automation/**', feature/legacy-windows]
     paths: ['automation/**', 'installer/**', 'build_tools/**', '.github/workflows/**']
 
 permissions:
@@ -51,6 +55,7 @@ jobs:
       candidate_id: ${{ steps.candidate.outputs.artifact-id }}
       verified_run_id: ${{ steps.build.outputs.verified_run_id }}
       stale: ${{ steps.build.outputs.stale }}
+      universal: ${{ steps.build.outputs.universal }}
     defaults:
       run:
         shell: pwsh
@@ -79,7 +84,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FORCE_BUILD: ${{ inputs.force_build || false }}
-        run: ./automation/Build.ps1 -Force:($env:FORCE_BUILD -eq 'true')
+          UNIVERSAL: ${{ inputs.universal || github.ref == 'refs/heads/feature/legacy-windows' }}
+        run: |
+          "universal=$env:UNIVERSAL" >> $env:GITHUB_OUTPUT
+          $trial = $env:UNIVERSAL -eq 'true'
+          ./automation/Build.ps1 -Force:($trial -or $env:FORCE_BUILD -eq 'true') -Universal:$trial
       - name: Окна справки, распаковки и отмены готового EXE
         if: steps.build.outputs.changed == 'true'
         run: |
@@ -162,7 +171,15 @@ jobs:
       run_id: ${{ github.run_id }}
       screenshot_certificate: ${{ inputs.screenshot_certificate || '' }}
 
+  legacy:
+    needs: build
+    if: needs.build.outputs.changed == 'true' && needs.build.outputs.universal == 'true'
+    uses: ./.github/workflows/legacy-windows.yml
+    with:
+      artifact: unverified-${{ github.run_id }}-${{ github.run_attempt }}
+
   verified:
+    if: needs.build.outputs.universal != 'true'
     needs: [build, lifecycle, client]
     runs-on: ubuntu-latest
     steps:
@@ -183,6 +200,7 @@ jobs:
     needs: [build, verified]
     if: >-
       always() && !cancelled() && github.ref == 'refs/heads/master' &&
+      needs.build.outputs.universal != 'true' &&
       needs.build.result == 'success' &&
       (needs.verified.result == 'success' || needs.build.outputs.changed == 'false')
     runs-on: ubuntu-latest
@@ -208,8 +226,8 @@ jobs:
         run: ./automation/Release.ps1
 
   cleanup:
-    needs: [build, lifecycle, client, verified, release]
-    if: always() && needs.build.outputs.candidate_id != ''
+    needs: [build, lifecycle, client, legacy, verified, release]
+    if: always() && needs.build.outputs.candidate_id != '' && needs.build.outputs.universal != 'true'
     runs-on: ubuntu-latest
     permissions:
       actions: write

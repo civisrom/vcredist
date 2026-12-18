@@ -1,0 +1,22 @@
+{
+  "windows-8-x86": {
+    "build": 9200,
+    "url": "https://download.microsoft.com/download/5/3/C/53C31ED0-886C-4F81-9A38-F58CE4CE71E8/9200.16384.WIN8_RTM.120725-1247_X86FRE_ENTERPRISE_EVAL_EN-US-HRM_CENA_X86FREE_EN-US_DV5.ISO",
+    "sha256": "8fa1a2dd86818054650c925a103426dba86c8bc4eb2e6fa00d39e179c2219c9e"
+  },
+  "windows-81-x86": {
+    "build": 9600,
+    "url": "https://download.microsoft.com/download/B/9/9/B999286E-0A47-406D-8B3D-5B5AD7373A4A/9600.17050.WINBLUE_REFRESH.140317-1640_X86FRE_ENTERPRISE_EVAL_EN-US-IR3_CENA_X86FREE_EN-US_DV9.ISO",
+    "sha256": "be389eeeb61a3767efe676d2cf98f7f820cc64427e4d5a03e6cef99fbd393799"
+  },
+  "windows-8-x64": {
+    "build": 9200,
+    "url": "https://download.microsoft.com/download/5/3/C/53C31ED0-886C-4F81-9A38-F58CE4CE71E8/9200.16384.WIN8_RTM.120725-1247_X64FRE_ENTERPRISE_EVAL_EN-US-HRM_CENA_X64FREE_EN-US_DV5.ISO",
+    "sha256": "915db9d17fd13b928b83825e3453f4535cc9adfd7322301c30fc66b2ac0fa9cc"
+  },
+  "windows-81-x64": {
+    "build": 9600,
+    "url": "https://download.microsoft.com/download/B/9/9/B999286E-0A47-406D-8B3D-5B5AD7373A4A/9600.17050.WINBLUE_REFRESH.140317-1640_X64FRE_ENTERPRISE_EVAL_EN-US-IR3_CENA_X64FREE_EN-US_DV9.ISO",
+    "sha256": "2dedd44c45646c74efc5a028f65336027e14a56f76686a4631cf94ffe37c72f2"
+  }
+}

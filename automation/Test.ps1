@@ -346,6 +346,10 @@ try {
     Assert-Equal $notes.body.Contains('8.0.31') $true 'Release lists the actual Desktop version'
     Assert-Equal $notes.body.Contains('/actions/runs/123456)') $true 'Release links to the verified run'
     Assert-Equal $notes.body.Contains('`/ai /gm2`') $true 'Release preserves the silent-install command'
+    $releaseFixture.legacy = @{ base = @() }
+    $releaseFixture | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $releaseDirectory 'manifest.json') -Encoding UTF8
+    Assert-Throws { & "$PSScriptRoot/Release.ps1" -Directory $releaseDirectory -Preview } 'Reject an unqualified universal candidate'
+    $releaseFixture.Remove('legacy')
     $releaseFixture.fingerprint = 'invalid'
     $releaseFixture | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $releaseDirectory 'manifest.json') -Encoding UTF8
     Assert-Throws { & "$PSScriptRoot/Release.ps1" -Directory $releaseDirectory -Preview } 'Reject an invalid release identity'

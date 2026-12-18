@@ -1,6 +1,7 @@
 ﻿param([string] $Directory = (Join-Path (Split-Path $PSScriptRoot) 'dist'), [switch] $Preview)
 . "$PSScriptRoot/Common.ps1"
 $manifest = Get-Content (Join-Path $Directory 'manifest.json') -Raw | ConvertFrom-Json
+if ($manifest.PSObject.Properties['legacy']) { throw 'The universal candidate requires legacy guest qualification before release.' }
 if ($manifest.fingerprint -notmatch '^[a-f0-9]{64}$') { throw 'Invalid release fingerprint.' }
 $tag = 'runtimes-' + $manifest.fingerprint.Substring(0, 12)
 # The build time in UTC: the same verified package keeps its name on a repeated run.

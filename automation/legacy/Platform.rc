@@ -1,0 +1,29 @@
+#pragma code_page(65001)
+#include <windows.h>
+1 DIALOGEX 0, 0, 315, 223
+STYLE DS_SETFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Runtimes AIO — выбор компонентов"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "Отметьте библиотеки для установки или обновления.", -1, 12, 10, 292, 16
+    CONTROL "", 100, "Button", BS_AUTOCHECKBOX | WS_TABSTOP | NOT WS_VISIBLE, 14, 28, 290, 14
+    CONTROL "", 101, "Button", BS_AUTOCHECKBOX | WS_TABSTOP | NOT WS_VISIBLE, 14, 45, 290, 14
+    CONTROL "", 102, "Button", BS_AUTOCHECKBOX | WS_TABSTOP | NOT WS_VISIBLE, 14, 62, 290, 14
+    CONTROL "", 103, "Button", BS_AUTOCHECKBOX | WS_TABSTOP | NOT WS_VISIBLE, 14, 79, 290, 14
+    CONTROL "", 104, "Button", BS_AUTOCHECKBOX | WS_TABSTOP | NOT WS_VISIBLE, 14, 96, 290, 14
+    CONTROL "", 105, "Button", BS_AUTOCHECKBOX | WS_TABSTOP | NOT WS_VISIBLE, 14, 113, 290, 14
+    CONTROL "", 106, "Button", BS_AUTOCHECKBOX | WS_TABSTOP | NOT WS_VISIBLE, 14, 130, 290, 14
+    CONTROL "", 107, "Button", BS_AUTOCHECKBOX | WS_TABSTOP | NOT WS_VISIBLE, 14, 147, 290, 14
+    CONTROL "", 108, "Button", BS_AUTOCHECKBOX | WS_TABSTOP | NOT WS_VISIBLE, 14, 164, 290, 14
+    LTEXT "Уже установленные более новые версии будут сохранены.", -1, 12, 182, 294, 12
+    DEFPUSHBUTTON "Установить", IDOK, 149, 199, 76, 16
+    PUSHBUTTON "Отмена", IDCANCEL, 232, 199, 70, 16
+END
+2 DIALOGEX 0, 0, 310, 70
+STYLE DS_SETFONT | DS_CENTER | WS_VISIBLE | WS_POPUP | WS_CAPTION
+CAPTION "Runtimes AIO"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "Подготовка…", 10, 12, 12, 285, 30
+    LTEXT "Дождитесь окончания операции.", -1, 12, 49, 285, 14
+END

@@ -1,0 +1,49 @@
+name: Windows 7 SP1, 8 and 8.1 lifecycle
+
+on:
+  workflow_call:
+    inputs:
+      artifact:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  guest:
+    name: ${{ matrix.os }} ${{ matrix.arch }} VM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-7, windows-8, windows-81]
+        arch: [x86, x64]
+    env:
+      CLIENT_OS: ${{ matrix.os }}
+      CLIENT_ARCH: ${{ matrix.arch }}
+      WIN7_URL: ${{ vars[format('WIN7_{0}_URL', matrix.arch)] }}
+      WIN7_SHA256: ${{ vars[format('WIN7_{0}_SHA256', matrix.arch)] }}
+    steps:
+      - name: Проверить доступность официального носителя
+        id: media
+        run: |
+          if [[ "$CLIENT_OS" == windows-7 && -z "$WIN7_URL" && -z "$WIN7_SHA256" ]]; then
+            echo "::warning::Windows 7 SP1 $CLIENT_ARCH не проверена. Отсутствует подтверждённый образ Microsoft."
+            echo "### Пропуск Windows 7 SP1 $CLIENT_ARCH. Образ не предоставлен, совместимость не подтверждена." >> "$GITHUB_STEP_SUMMARY"
+            echo "missing=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node 24
+        if: steps.media.outputs.missing != 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1, Node 24
+        if: steps.media.outputs.missing != 'true'
+        with:
+          name: ${{ inputs.artifact }}
+          path: .build/dist
+      - name: Проверить образ и выполнить тесты в изолированной ВМ
+        if: steps.media.outputs.missing != 'true'
+        run: bash automation/legacy/vm/Run.sh

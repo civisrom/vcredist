@@ -1,6 +1,7 @@
 param(
     [string] $WorkDirectory = (Join-Path (Split-Path $PSScriptRoot) '.build'),
-    [switch] $Force
+    [switch] $Force,
+    [switch] $Universal
 )
 . "$PSScriptRoot/Common.ps1"
 if (-not $IsWindows) { throw 'Build requires Windows and PowerShell 7.' }
@@ -106,6 +107,12 @@ foreach ($channel in $channels) {
 if ($publishedSources.Count) {
     Assert-NoSourceRegression $publishedSources $sources.ToArray()
     Write-Host 'No source is older than in the published release.'
+}
+
+if ($Universal) {
+    . "$PSScriptRoot/legacy/Build.ps1"
+    $legacySources = @(Get-LegacySources $downloads)
+    foreach ($source in $legacySources) { $sources.Add($source) }
 }
 
 # Include all build/install recipes, not timestamps, in the artifact identity.
@@ -225,6 +232,7 @@ foreach ($msi in Get-ChildItem $payload -Recurse -Filter '*.msi' | Sort-Object D
 }
 if ($packages.Count -ne 21) { throw "Expected 21 MSI packages, got $($packages.Count)" }
 foreach ($package in $desktopPackages) { $packages.Add($package) }
+if ($Universal) { $legacy = Add-LegacyPayload $payload $downloads $packages.ToArray() $legacySources }
 $files = @(Get-ChildItem $payload -File -Recurse | Sort-Object FullName | ForEach-Object {
     [ordered]@{ path = $_.FullName.Substring($payload.Length + 1).Replace('\', '/'); sha256 = Get-Sha256 $_.FullName }
 })
@@ -237,6 +245,10 @@ $manifest = [ordered]@{
     sources = @($sources.ToArray())
     packages = @($packages.ToArray())
     files = $files
+}
+if ($Universal) {
+    $manifest['legacy'] = $legacy
+    New-PlatformLauncher $manifest $payload $work
 }
 $manifest | ConvertTo-Json -Depth 12 | Set-Content (Join-Path $payload 'manifest.json') -Encoding utf8
 Invoke-Checked 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $payload 'Install.ps1'), '-Mode', 'check')
