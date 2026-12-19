@@ -440,9 +440,11 @@ static int run(int argc, wchar_t** argv) {
     const bool framework = RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full",
         L"Install", RRF_RT_REG_DWORD, nullptr, &full, &bytes) == ERROR_SUCCESS && full == 1;
     const bool dllSearch = GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "AddDllDirectory") != nullptr;
+    const bool ucrt = build != 7601 || (exists(systemDir(false) + L"ucrtbase.dll") &&
+        (!os64 || exists(systemDir(true) + L"ucrtbase.dll")));
     for (const auto& p : packages) {
         if (!applicable(p.component, p.arch == L"x64", os64, build, framework, dllSearch)) continue;
-        if (!approved(p.component) && !selected.count(p.component)) continue;
+        if ((!approved(p.component) || !readyByDefault(p.component, build, ucrt)) && !selected.count(p.component)) continue;
         results.emplace_back(p);
         if (std::find(choices.begin(), choices.end(), p.component) == choices.end()) choices.push_back(p.component);
     }

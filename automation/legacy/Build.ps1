@@ -39,9 +39,9 @@ function Add-LegacyPayload($Payload, $Downloads, $Packages, $Sources) {
         bundles = $bundles
         vsto = @($vsto.id)
         desktop = @($net.id)
-        # Optional runtimes are opt-in for trials until each clean guest passes.
+        # The launcher also checks the installed OS prerequisites.
         validated = [ordered]@{
-            '7601' = @()
+            '7601' = @('vc14','vstor','dotnet-6.0')
             '9200' = @('vc14')
             '9600' = @('vc14','vstor','dotnet-6.0')
         }

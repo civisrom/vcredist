@@ -1,7 +1,25 @@
 ﻿param([string] $Directory = (Join-Path (Split-Path $PSScriptRoot) 'dist'), [switch] $Preview)
 . "$PSScriptRoot/Common.ps1"
 $manifest = Get-Content (Join-Path $Directory 'manifest.json') -Raw | ConvertFrom-Json
-if ($manifest.PSObject.Properties['legacy']) { throw 'The universal candidate requires legacy guest qualification before release.' }
+$platforms = 'Windows 10/11 x86/x64'
+$compatibility = ''
+if ($manifest.PSObject.Properties['legacy']) {
+    $legacy = $manifest.legacy
+    if ($legacy.base.Count -ne 15 -or ($legacy.bundles.arch -join ',') -ne 'x86,x64' -or
+        $legacy.bundles[0].version -ne $legacy.bundles[1].version -or
+        ($legacy.validated.'7601' -join ',') -ne 'vc14,vstor,dotnet-6.0' -or
+        ($legacy.validated.'9200' -join ',') -ne 'vc14' -or
+        ($legacy.validated.'9600' -join ',') -ne 'vc14,vstor,dotnet-6.0') {
+        throw 'Incomplete legacy runtime set or unqualified platform policy.'
+    }
+    $platforms = 'Windows 7 SP1, 8, 8.1, 10 и 11'
+    $compatibility = @"
+На Windows 7 SP1, 8 и 8.1 автоматически выбираются VC++ 2005–2013 и VB/C. Для VC++ v14 используется отдельная версия $($legacy.bundles[0].version). На Windows 7 SP1 для её автоматического выбора нужен Universal CRT (KB2999226).
+
+На Windows 7 SP1 и 8.1 доступны VSTO и .NET Desktop Runtime 6. Для VSTO нужен .NET Framework 4 Full. Для .NET 6 на Windows 7 SP1 нужны VC++ v14, Universal CRT и KB3063858 или более новое обновление с тем же API. Windows 7 SP1 проверена на x64 с библиотеками обеих разрядностей. Отдельная Windows 7 x86 не проверена.
+
+"@
+}
 if ($manifest.fingerprint -notmatch '^[a-f0-9]{64}$') { throw 'Invalid release fingerprint.' }
 $tag = 'runtimes-' + $manifest.fingerprint.Substring(0, 12)
 # The build time in UTC: the same verified package keeps its name on a repeated run.
@@ -10,13 +28,16 @@ $vc = ($manifest.sources | Where-Object id -eq 'vc14-x64').version
 $net = ($manifest.packages | Where-Object { $_.type -eq 'windowsdesktop' -and $_.arch -eq 'x64' } | ForEach-Object version) -join ', '
 $testRun = if ($env:VERIFIED_RUN_ID) { $env:VERIFIED_RUN_ID } else { $env:GITHUB_RUN_ID }
 $body = @"
-Офлайн-установщик библиотек для Windows 10/11 x86/x64 с выбором компонентов и итоговым отчётом о версиях и результатах установки.
+Офлайн-установщик библиотек для $platforms с выбором компонентов и итоговым отчётом.
+
+$compatibility
+На Windows 10/11 и современных Windows Server доступен полный набор.
 
 - Visual C++ 2005–2013, актуальный v14 ($vc), VSTO и старые VB/C.
-- .NET Windows Desktop Runtime: $net.
-- Проверены установка, восстановление и удаление на Windows 10 22H2, Windows 11 25H2 и Windows Server 2022/2025; на клиентских Windows — обновление смешанного набора старых версий, защита от понижения, интерфейс и повторный запуск после перезагрузки.
+- .NET Windows Desktop Runtime ($net).
+- Проверены установка, восстановление и удаление на Windows 10 22H2, Windows 11 25H2 и Windows Server 2022/2025. На клиентских Windows также проверены обновление, защита от понижения, интерфейс и повторный запуск после перезагрузки.
 
-Visual C++ упакован компактно; .NET включён оригинальными установщиками Microsoft. Для тихой установки всего набора: ``/ai /gm2``. Состав и SHA256 приложены к релизу.
+Для тихой установки подходящих компонентов используйте ``/ai /gm2``. Состав и SHA256 приложены к релизу.
 
 [Инструкция](https://github.com/$env:GITHUB_REPOSITORY#readme) · [Проверки](https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$testRun)
 "@

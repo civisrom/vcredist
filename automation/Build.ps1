@@ -129,7 +129,7 @@ if (-not $Force -and $env:GITHUB_REPOSITORY -and $env:GH_TOKEN) {
     $response = & gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts?name=$artifactName&per_page=100"
     if ($LASTEXITCODE -ne 0) { throw 'Could not check previous build artifacts.' }
     $artifacts = $response | ConvertFrom-Json
-    $existing = $artifacts.artifacts | Where-Object { -not $_.expired } | Sort-Object id -Descending | Select-Object -First 1
+    $existing = $artifacts.artifacts | Where-Object { Test-VerifiedArtifact $_ $env:GITHUB_SHA } | Sort-Object id -Descending | Select-Object -First 1
     if ($existing) {
         Write-Host "Verified package already exists: $artifactName"
         Add-Content $env:GITHUB_OUTPUT 'changed=false'

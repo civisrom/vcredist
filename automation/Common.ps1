@@ -5,6 +5,15 @@ function Get-Sha256([string] $Path) {
     (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
+# The API query already pins the full build fingerprint. Only master can
+# reuse it across commits. A staged build must follow the exact commit.
+function Test-VerifiedArtifact($Artifact, [string] $Commit) {
+    if ($Artifact.expired -or !$Artifact.workflow_run) { return $false }
+    $run = $Artifact.workflow_run
+    $run.head_repository_id -eq $run.repository_id -and
+        ($run.head_branch -eq 'master' -or ($run.head_branch -eq 'feature/legacy-windows' -and $run.head_sha -eq $Commit))
+}
+
 function Assert-MicrosoftUrl([string] $Url) {
     $uri = [uri] $Url
     if ($uri.Scheme -ne 'https' -or $uri.UserInfo -or

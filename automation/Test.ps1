@@ -328,6 +328,19 @@ $database = New-Object psobject -Property @{ View = $view }
 $database | Add-Member ScriptMethod OpenView { param($query) $this.View }
 Assert-Equal (Get-MsiProperty $database 'ProductVersion') '8.0.61186' 'MSI property must be a scalar string'
 
+$candidate = [pscustomobject]@{ expired = $false; workflow_run = [pscustomobject]@{
+    head_branch = 'feature/legacy-windows'; head_sha = 'abc'; repository_id = 1; head_repository_id = 1
+} }
+Assert-Equal (Test-VerifiedArtifact $candidate 'abc') $true 'Promote the exact tested commit'
+Assert-Equal (Test-VerifiedArtifact $candidate 'def') $false 'Do not reuse a different feature commit'
+$candidate.workflow_run.head_repository_id = 2
+Assert-Equal (Test-VerifiedArtifact $candidate 'abc') $false 'Reject artifacts from forks'
+$candidate.workflow_run.head_repository_id = 1
+$candidate.workflow_run.head_branch = 'master'
+Assert-Equal (Test-VerifiedArtifact $candidate 'def') $true 'Keep verified master builds with the same fingerprint'
+$candidate.expired = $true
+Assert-Equal (Test-VerifiedArtifact $candidate 'def') $false 'Ignore expired artifacts'
+
 $releaseDirectory = Join-Path $temp ('runtime-release-test-' + [guid]::NewGuid().ToString('N'))
 $savedTestRun = $env:VERIFIED_RUN_ID
 try {
@@ -349,6 +362,18 @@ try {
     $releaseFixture.legacy = @{ base = @() }
     $releaseFixture | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $releaseDirectory 'manifest.json') -Encoding UTF8
     Assert-Throws { & "$PSScriptRoot/Release.ps1" -Directory $releaseDirectory -Preview } 'Reject an unqualified universal candidate'
+    $releaseFixture.legacy = @{
+        base = @(1..15)
+        bundles = @(@{ arch = 'x86'; version = '14.44.35211' }, @{ arch = 'x64'; version = '14.44.35211' })
+        validated = @{ '7601' = @('vc14','vstor','dotnet-6.0'); '9200' = @('vc14'); '9600' = @('vc14','vstor','dotnet-6.0') }
+    }
+    $releaseFixture | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $releaseDirectory 'manifest.json') -Encoding UTF8
+    $notes = & "$PSScriptRoot/Release.ps1" -Directory $releaseDirectory -Preview
+    Assert-Equal $notes.body.Contains('Windows 7 SP1') $true 'Describe the legacy operating systems'
+    Assert-Equal $notes.body.Contains('14.44.35211') $true 'Distinguish the legacy VC++ version'
+    $releaseFixture.legacy.validated['7601'] = @()
+    $releaseFixture | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $releaseDirectory 'manifest.json') -Encoding UTF8
+    Assert-Throws { & "$PSScriptRoot/Release.ps1" -Directory $releaseDirectory -Preview } 'Reject the early Windows 7 trial'
     $releaseFixture.Remove('legacy')
     $releaseFixture.fingerprint = 'invalid'
     $releaseFixture | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $releaseDirectory 'manifest.json') -Encoding UTF8

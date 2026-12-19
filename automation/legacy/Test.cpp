@@ -14,6 +14,12 @@ int main() {
     for (unsigned build : {19045u, 22631u, 20348u, 26100u})
         assert(platform(10, 0, build, 0, build < 20000 || build == 22631, true) == P::Modern);
     for (unsigned build : {7601u, 9200u, 9600u}) {
+        assert(readyByDefault(L"vc2010", build, false));
+        assert(readyByDefault(L"vstor", build, false));
+        for (const auto* key : {L"vc14", L"dotnet-6.0"}) {
+            assert(readyByDefault(key, build, true));
+            assert(readyByDefault(key, build, false) == (build != 7601));
+        }
         for (bool os64 : {false, true}) {
             assert(applicable(L"vc2005", false, os64, build, false, false));
             assert(applicable(L"vc14", true, os64, build, false, false) == os64);

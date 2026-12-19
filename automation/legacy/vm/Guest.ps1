@@ -86,6 +86,12 @@ try {
     $platforms = if ($arch -eq 'x64') { 2 } else { 1 }
     if ($build -ge 9200) { $count += $platforms }
     if ($build -eq 9600) { $count += 1 + $platforms }
+    if ($build -eq 7601) {
+        # The explicit VC++ bundle can add KB2999226 to stock SP1 at reboot.
+        $ucrt = (Test-Path "$env:windir\System32\ucrtbase.dll") -and
+            ($arch -eq 'x86' -or (Test-Path "$env:windir\SysWOW64\ucrtbase.dll"))
+        if ($ucrt) { $count += $platforms }
+    }
     $state = 'C:\RuntimeVM-reboot.txt'
     if ($AfterReboot) {
         $stage = 'reboot'

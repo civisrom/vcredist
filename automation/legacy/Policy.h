@@ -25,6 +25,11 @@ inline bool applicable(const wstring& component, bool package64, bool os64, unsi
     return true;
 }
 
+// Keep the automatic Windows 7 installation independent of Windows Update.
+inline bool readyByDefault(const wstring& component, unsigned build, bool ucrt) {
+    return build != 7601 || ucrt || (component != L"vc14" && component != L"dotnet-6.0");
+}
+
 // Normalize three- and four-part MSI/DLL versions. Missing is distinct from
 // an installed, incomplete set (0.0), particularly in update-only mode.
 using Version = std::array<unsigned, 4>;
