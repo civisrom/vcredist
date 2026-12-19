@@ -254,8 +254,14 @@ $manifest | ConvertTo-Json -Depth 12 | Set-Content (Join-Path $payload 'manifest
 Invoke-Checked 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $payload 'Install.ps1'), '-Mode', 'check')
 $archive = Join-Path $work 'payload.7z'
 Push-Location $payload
-# Match the codecs supported by the bundled upstream SFX module.
-try { Invoke-Checked $sevenZip @('a', $archive, '.', '-t7z', '-mqs', '-mx=9', '-m0=BCJ2', '-m1=LZMA:d26', '-m2=LZMA:d19', '-m3=LZMA:d19', '-mb0:1', '-mb0s1:2', '-mb0s2:3', '-ms=on', '-mmt=2', '-bso0') }
+try {
+    # Keep already compressed Microsoft bundles byte-for-byte in separate
+    # Copy blocks. Only the MSI trees and launcher need solid compression.
+    Invoke-Checked $sevenZip @('a', $archive, '.', '-x!dotnet', '-x!legacy', '-t7z', '-mqs', '-mx=9', '-m0=BCJ2', '-m1=LZMA:d26', '-m2=LZMA:d19', '-m3=LZMA:d19', '-mb0:1', '-mb0s1:2', '-mb0s2:3', '-ms=on', '-mmt=2', '-bso0')
+    $bundles = @('dotnet')
+    if ($Universal) { $bundles += 'legacy' }
+    Invoke-Checked $sevenZip (@('a', $archive, '-t7z', '-mx=0', '-bso0') + $bundles)
+}
 finally { Pop-Location }
 $exe = Join-Path $dist 'Runtimes_AIO_x86_x64.exe'
 $sfx = Join-Path $work 'runtime-layout.sfx'
