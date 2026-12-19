@@ -52,6 +52,7 @@ jobs:
     outputs:
       changed: ${{ steps.build.outputs.changed }}
       artifact: ${{ steps.build.outputs.artifact }}
+      candidate_name: ${{ steps.build.outputs.candidate_name }}
       candidate_id: ${{ steps.candidate.outputs.artifact-id }}
       verified_run_id: ${{ steps.build.outputs.verified_run_id }}
       stale: ${{ steps.build.outputs.stale }}
@@ -83,7 +84,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FORCE_BUILD: ${{ inputs.force_build || inputs.universal || github.ref == 'refs/heads/feature/legacy-windows' }}
-        run: ./automation/Build.ps1 -Universal -Force:($env:FORCE_BUILD -eq 'true')
+        run: |
+          "candidate_name=unverified-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
+          ./automation/Build.ps1 -Universal -Force:($env:FORCE_BUILD -eq 'true')
       - name: Окна справки, распаковки и отмены готового EXE
         if: steps.build.outputs.changed == 'true'
         run: |
@@ -112,7 +115,7 @@ jobs:
         id: candidate
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1, Node 24
         with:
-          name: unverified-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ steps.build.outputs.candidate_name }}
           path: .build/dist/*
           compression-level: 0
           if-no-files-found: error
@@ -149,7 +152,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1, Node 24
         with:
-          name: unverified-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ needs.build.outputs.candidate_name }}
           path: .build/dist
       - name: Установка, восстановление, удаление и запуск приложений x86/x64
         run: ./automation/Smoke.ps1
@@ -162,7 +165,7 @@ jobs:
     if: needs.build.outputs.changed == 'true'
     uses: ./.github/workflows/client-windows.yml
     with:
-      artifact: unverified-${{ github.run_id }}-${{ github.run_attempt }}
+      artifact: ${{ needs.build.outputs.candidate_name }}
       run_id: ${{ github.run_id }}
       screenshot_certificate: ${{ inputs.screenshot_certificate || '' }}
 
@@ -171,7 +174,7 @@ jobs:
     if: needs.build.outputs.changed == 'true'
     uses: ./.github/workflows/legacy-windows.yml
     with:
-      artifact: unverified-${{ github.run_id }}-${{ github.run_attempt }}
+      artifact: ${{ needs.build.outputs.candidate_name }}
 
   verified:
     if: ${{ !inputs.universal && needs.build.outputs.changed == 'true' }}
@@ -180,7 +183,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1, Node 24
         with:
-          name: unverified-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ needs.build.outputs.candidate_name }}
           path: dist
       - name: Готовый установщик после прохождения всех стендов
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1, Node 24
@@ -222,7 +225,8 @@ jobs:
 
   cleanup:
     needs: [build, lifecycle, client, legacy, verified, release]
-    if: always() && needs.build.outputs.candidate_id != '' && !inputs.universal
+    # A failed VM retry must reuse the exact build. Unverified artifacts expire in one day.
+    if: always() && needs.build.outputs.candidate_id != '' && needs.verified.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       actions: write

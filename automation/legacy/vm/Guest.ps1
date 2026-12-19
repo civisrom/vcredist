@@ -5,8 +5,10 @@ $dvd = Split-Path -Parent $MyInvocation.MyCommand.Path
 if ($env:COMPUTERNAME -ne 'RUNTIMEVM' -or (New-Object IO.DriveInfo($dvd)).DriveType -ne 'CDRom' -or
     -not (Test-Path "$dvd\platform.txt")) { throw 'Disposable DVD guest required.' }
 $port = New-Object System.IO.Ports.SerialPort 'COM1',115200
+$port.WriteTimeout = 10000
 $port.Open()
 function Send-Event([string] $Text) { $port.WriteLine("AIO $Text") }
+Send-Event 'POWERSHELL'
 $logs = "$env:ProgramData\civisrom\VisualCppRedist\logs"
 $local = 'C:\RuntimeVM'
 $stage = 'startup'
@@ -75,7 +77,9 @@ try {
     $target = ([IO.File]::ReadAllText("$dvd\platform.txt")).Trim().Split(' ')
     $build = [int] $target[0]
     $arch = $target[1]
-    $os = Get-WmiObject Win32_OperatingSystem
+    $stage = 'os'
+    $os = Get-WmiObject Win32_OperatingSystem -Property BuildNumber,ProductType,ServicePackMajorVersion,LastBootUpTime
+    Send-Event 'OS'
     Assert-Guest ($os.BuildNumber -eq "$build" -and $os.ProductType -eq 1) 'wrong-guest'
     Assert-Guest (($env:PROCESSOR_ARCHITECTURE -eq 'AMD64') -eq ($arch -eq 'x64')) 'wrong-arch'
     Assert-Guest ($build -ne 7601 -or $os.ServicePackMajorVersion -eq 1) 'no-sp1'

@@ -37,7 +37,7 @@ wiminfo "$(find . -iname install.wim -print -quit)" --extract-xml=wim.xml
 python3 "$src/Image.py" wim.xml "$build" "$CLIENT_ARCH" > tests/Autounattend.xml
 printf '%s %s\n' "$build" "$CLIENT_ARCH" > tests/platform.txt
 cp "$src/Guest.ps1" tests/
-printf '@echo off\r\necho AIO DVD>COM1\r\npowershell.exe -NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File "%%~dp0Guest.ps1" %%*\r\nif errorlevel 1 echo AIO FAIL guest>COM1\r\n' > tests/RuntimeVM.cmd
+printf '@echo off\r\necho AIO DVD>COM1\r\npowershell.exe -NoLogo -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File "%%~dp0Guest.ps1" %%*\r\nif errorlevel 1 echo AIO FAIL guest>COM1\r\n' > tests/RuntimeVM.cmd
 # Reuse the signed Microsoft VC2010 baseline from the modern upgrade test.
 for arch in x86 x64; do
     if [[ "$arch" == x64 && "$CLIENT_ARCH" == x86 ]]; then continue; fi
@@ -60,17 +60,26 @@ sudo setfacl -m "u:$(id -un):rw" /dev/kvm
 # Give 32-bit Windows a stable CPU with PAE, NX and SSE2 across runner
 # generations. The host model failed on first disk boot (0xc0000001).
 cpu=host
-if [[ "$CLIENT_ARCH" == x86 ]]; then cpu=Nehalem-v1; fi
+cores=2
+if [[ "$CLIENT_ARCH" == x86 ]]; then
+    cpu=Nehalem-v1
+    # Use a single vCPU for 32-bit setup, including software emulation.
+    cores=1
+fi
 # One blank disk, two read-only DVDs, no NIC or host shares. COM1 is the
 # only output. The VM never receives the checkout, runner environment or token.
 start_vm() {
     qemu-img create -f qcow2 "$1.qcow2" 36G
-    qemu-system-x86_64 -machine "pc,accel=$1" -cpu "$2" -smp 2 -m 3000 -display none -nic none \
+    qemu-system-x86_64 -machine "pc,accel=$1" -cpu "$2" -smp "$cores" -m 3000 -display none -nic none \
       -monitor unix:monitor.sock,server=on,wait=off -serial file:serial.log -boot once=d -rtc base=localtime \
       -drive "file=$1.qcow2,format=qcow2,if=ide,index=0" \
       -drive file=windows.iso,media=cdrom,format=raw,if=ide,index=2,readonly=on \
       -drive file=tests.iso,media=cdrom,format=raw,if=ide,index=3,readonly=on &
     vm=$!
+}
+# Only retry a stalled setup. Never replay a test, a reported failure or a reboot.
+setup_only() {
+    ! grep -aEq 'AIO (CLEAN|BEGIN|FAIL|REBOOT|RESUME|PASS)' serial.log
 }
 start_vm kvm "$cpu"
 trap 'kill "$vm" 2>/dev/null || true' EXIT
@@ -78,6 +87,7 @@ boot=$SECONDS
 setup_deadline=$((boot + 1500))
 deadline=$((boot + 4000))
 lines=0
+dvd=0
 rebooting=false
 while (( SECONDS < deadline )); do
     kill -0 "$vm"
@@ -86,6 +96,7 @@ while (( SECONDS < deadline )); do
         tail -n "+$((lines + 1))" events | sed 's/^/::notice::/'
         lines=$(wc -l <events)
         if grep -q '^AIO FAIL' events; then exit 1; fi
+        if (( dvd == 0 )) && grep -qx 'AIO DVD' events; then dvd=$SECONDS; fi
         if [[ $rebooting == false && ! -e tcg.qcow2 ]] && grep -qx 'AIO REBOOT' events; then
             rebooting=true
             deadline=$((SECONDS + 600))
@@ -99,16 +110,24 @@ while (( SECONDS < deadline )); do
             exit 0
         fi
     fi
-    # Some KVM hosts stall in 32-bit Windows PE. Retry only before the
-    # first guest signal, on a fresh disk with software CPU emulation.
-    if [[ "$CLIENT_ARCH" == x86 && ! -e tcg.qcow2 && ! -s serial.log ]] && (( SECONDS > boot + 900 )); then
+    # The DVD marker precedes PowerShell and WMI. It does not prove the guest
+    # has actually started its checks.
+    if [[ "$CLIENT_ARCH" == x86 && ! -e tcg.qcow2 ]] &&
+        (( (dvd == 0 && SECONDS > boot + 900) || (dvd > 0 && SECONDS > dvd + 300) )) && setup_only; then
         kill "$vm"
         wait "$vm" || true
-        [[ ! -s serial.log ]] || exit 1
-        echo '::warning::No 32-bit guest signal after 15 minutes. Retrying setup with QEMU TCG.'
+        setup_only || exit 1
+        echo '::warning::32-bit setup stopped before the tests. Retrying with QEMU TCG on a fresh disk.'
+        mv serial.log kvm-serial.log
+        lines=0
+        dvd=0
         start_vm tcg max
         setup_deadline=$((SECONDS + 3000))
         deadline=$((SECONDS + 5100))
+    fi
+    if (( dvd > 0 && SECONDS > dvd + 600 )) && setup_only; then
+        echo '::error::Guest startup stopped between the DVD command and the first test.'
+        setup_deadline=$((SECONDS - 1))
     fi
     if (( SECONDS > setup_deadline )) && ! grep -q '^AIO CLEAN ' serial.log; then
         du -h ./*.qcow2
